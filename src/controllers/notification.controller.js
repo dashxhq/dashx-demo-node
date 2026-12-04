@@ -12,7 +12,7 @@ const sendNotification = async (req, res) => {
     await dx.deliver('in_app/forgot-password', {
       content: {
         to: `account_uid:${req.user.id}`,
-        ...req.body
+        body: req.body.body
       }
     })
   } catch(err) {

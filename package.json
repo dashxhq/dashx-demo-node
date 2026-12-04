@@ -3,8 +3,12 @@
   "version": "1.0.0",
   "description": "DashX Demo App using Node.js",
   "main": "app.js",
+  "engines": {
+    "node": ">=26.14.0"
+  },
   "scripts": {
     "start": "node app",
+    "db:setup": "node db/setup.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "repository": {
@@ -18,18 +22,18 @@
   },
   "homepage": "https://github.com/dashxhq/dashx-demo-node#readme",
   "dependencies": {
-    "@dashx/node": "^0.1.42",
-    "bcryptjs": "^2.4.3",
-    "cors": "^2.8.5",
-    "dotenv": "^16.4.5",
-    "express": "^4.19.2",
-    "jsonwebtoken": "^9.0.2",
+    "@dashx/node": "^0.3.0",
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.5",
+    "jsonwebtoken": "^9.0.3",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",
-    "passport-local": "^1.0.0",
-    "pg": "^8.11.5"
+    "passport-local": "^1.0.0"
   },
   "devDependencies": {
-    "prettier": "3.2.5"
+    "prettier": "3.10.2"
   }
 }

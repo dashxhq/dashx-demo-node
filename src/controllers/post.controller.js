@@ -1,5 +1,5 @@
 const dx = require('../services/dashx.service')
-const executeQuery = require('../services/db.service')
+const { executeQuery, SqliteConstraint } = require('../services/db.service')
 
 const createPost = async (req, res) => {
   if (!req.user) {
@@ -10,15 +10,16 @@ const createPost = async (req, res) => {
     const {
       rows: [post]
     } = await executeQuery(
-      'INSERT INTO posts (user_id, text, image, audio, video) VALUES ($1, $2, $3, $4, $5) RETURNING *',
+      'INSERT INTO posts (user_id, text, image, audio, video) VALUES (?, ?, ?, ?, ?) RETURNING *',
       [req.user.id, req.body.text, req.body.image, req.body.audio, req.body.video]
     )
 
     dx.track('Post Created', req.user.id, post)
     return res.status(200).json({ message: 'Successfully created post.', post })
   } catch (error) {
-    if (error.code === '23502') {
-      return res.status(422).json({ message: `Missing field ${error.column}.` })
+    if (error.errcode === SqliteConstraint.NOT_NULL) {
+      const column = error.message.split('.').pop()
+      return res.status(422).json({ message: `Missing field ${column}.` })
     }
 
     return res.status(500).json({ error })
@@ -34,8 +35,8 @@ const getPosts = async (req, res) => {
     const { rows } = await executeQuery(
       `SELECT posts.*, first_name, last_name, email, avatar, bookmarked_at FROM posts
       INNER JOIN users ON posts.user_id = users.id
-      LEFT JOIN bookmarks ON bookmarks.post_id = posts.id and bookmarks.user_id = $1
-      ORDER BY posts.created_at DESC LIMIT $2 OFFSET $3`,
+      LEFT JOIN bookmarks ON bookmarks.post_id = posts.id and bookmarks.user_id = ?
+      ORDER BY posts.created_at DESC LIMIT COALESCE(?, -1) OFFSET COALESCE(?, 0)`,
       [req.user.id, req.query.limit, req.query.offset]
     )
 
@@ -69,8 +70,8 @@ const toggleBookmark = async (req, res) => {
     const {
       rows: [bookmark]
     } = await executeQuery(
-      `INSERT INTO bookmarks (user_id, post_id) VALUES ($1, $2) ON CONFLICT (user_id, post_id)
-      DO UPDATE SET bookmarked_at = (CASE WHEN bookmarks.bookmarked_at IS NULL THEN NOW() ELSE NULL END)
+      `INSERT INTO bookmarks (user_id, post_id) VALUES (?, ?) ON CONFLICT (user_id, post_id)
+      DO UPDATE SET bookmarked_at = (CASE WHEN bookmarks.bookmarked_at IS NULL THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') ELSE NULL END)
       RETURNING *;`,
       [req.user.id, req.params.post_id]
     )
@@ -83,7 +84,7 @@ const toggleBookmark = async (req, res) => {
 
     return res.status(204).json()
   } catch (error) {
-    if (error.code === '23503') {
+    if (error.errcode === SqliteConstraint.FOREIGN_KEY) {
       return res.status(404).json({ message: `Post not found.` })
     }
     console.log(error)
@@ -101,8 +102,8 @@ const getBookmarkedPosts = async (req, res) => {
       `SELECT posts.*, first_name, last_name, email, avatar, bookmarked_at FROM posts
       INNER JOIN users ON posts.user_id = users.id
       INNER JOIN bookmarks ON posts.id = bookmarks.post_id
-      where bookmarks.user_id = $1 AND bookmarks.bookmarked_at IS NOT NULL
-      ORDER BY posts.created_at DESC LIMIT $2 OFFSET $3`,
+      where bookmarks.user_id = ? AND bookmarks.bookmarked_at IS NOT NULL
+      ORDER BY posts.created_at DESC LIMIT COALESCE(?, -1) OFFSET COALESCE(?, 0)`,
       [req.user.id, req.query.limit, req.query.offset]
     )
 

@@ -1,10 +1,17 @@
 const bcrypt = require('bcryptjs')
-const jwt = require('jsonwebtoken')
 
 const dx = require('../services/dashx.service')
-const executeQuery = require('../services/db.service')
+const { executeQuery, SqliteConstraint } = require('../services/db.service')
 
+const {
+  signAuthToken,
+  signPasswordResetToken,
+  verifyPasswordResetToken
+} = require('../utils/authTokens')
+const escapeHtml = require('../utils/escapeHtml')
 const generateIdentityToken = require('../utils/generateIdentityToken')
+
+const CONTACT_RECIPIENT = 'sales@dashx.com'
 
 const registerUser = async (req, res) => {
   const { first_name, last_name, email, password } = req.body
@@ -16,8 +23,8 @@ const registerUser = async (req, res) => {
     const {
       rows: [user]
     } = await executeQuery(
-      'INSERT INTO users (first_name, last_name, email, encrypted_password) VALUES ($1, $2, $3, $4) RETURNING *',
-      [first_name, last_name, email, bcrypt.hashSync(password, 10)]
+      'INSERT INTO users (first_name, last_name, email, encrypted_password) VALUES (?, ?, ?, ?) RETURNING *',
+      [first_name, last_name, email, await bcrypt.hash(password, 10)]
     )
 
     const userData = {
@@ -31,7 +38,7 @@ const registerUser = async (req, res) => {
 
     return res.status(201).json({ message: 'User created.' })
   } catch (error) {
-    if (error?.constraint === 'users_email_key') {
+    if (error?.errcode === SqliteConstraint.UNIQUE) {
       return res.status(409).json({ message: 'User already exists.' })
     }
     return res.status(500).json({ error })
@@ -40,7 +47,6 @@ const registerUser = async (req, res) => {
 
 const login = async (req, res) => {
   const user = req.user
-  delete user.encrypted_password
 
   const userData = {
     firstName: user.first_name,
@@ -51,9 +57,7 @@ const login = async (req, res) => {
   await dx.identify(user.id, userData)
   await dx.track('User Logged In', user.id, userData)
 
-  const token = jwt.sign({ user }, process.env.JWT_SECRET, {
-    expiresIn: 86400 * 7
-  })
+  const token = signAuthToken(user)
   const dashx_token = generateIdentityToken(user.id)
 
   res.status(200).json({ message: 'User logged in.', token, dashx_token })
@@ -67,7 +71,7 @@ const updateProfile = async (req, res) => {
   try {
     if (req.user.email !== req.body.email) {
       const existingUser = await executeQuery(
-        'SELECT * FROM users WHERE email = $1',
+        'SELECT * FROM users WHERE email = ?',
         [req.body.email]
       )
 
@@ -79,8 +83,8 @@ const updateProfile = async (req, res) => {
     const {
       rows: [user]
     } = await executeQuery(
-      `UPDATE users SET first_name = $1, last_name = $2, email = $3, avatar = $4
-       WHERE id = $5 RETURNING id, first_name, last_name, email, avatar`,
+      `UPDATE users SET first_name = ?, last_name = ?, email = ?, avatar = ?
+       WHERE id = ? RETURNING id, first_name, last_name, email, avatar`,
       [
         req.body.first_name || req.user.first_name,
         req.body.last_name || req.user.last_name,
@@ -112,7 +116,7 @@ const forgotPassword = async (req, res) => {
   }
 
   try {
-    const users = await executeQuery('SELECT * FROM users WHERE email = $1', [
+    const users = await executeQuery('SELECT * FROM users WHERE email = ?', [
       req.body.email
     ])
     const user = users.rows[0]
@@ -123,9 +127,7 @@ const forgotPassword = async (req, res) => {
         .json({ message: 'This email does not exist in our records.' })
     }
 
-    const token = jwt.sign({ email: user.email }, process.env.JWT_SECRET, {
-      expiresIn: '15m'
-    })
+    const token = signPasswordResetToken(user)
 
     await dx.deliver('email/forgot-password', {
       to: user.email,
@@ -151,7 +153,7 @@ const contact = async (req, res) => {
       content: {
         name: 'Contact us',
         from: 'noreply@dashxdemo.com',
-        to: [email, 'sales@dashx.com'],
+        to: CONTACT_RECIPIENT,
         subject: 'Contact Us Form',
         html_body: `
           <mjml>
@@ -159,11 +161,10 @@ const contact = async (req, res) => {
               <mj-section>
                 <mj-column>
                   <mj-divider border-color="#F45E43"></mj-divider>
-                  <mj-text>Thanks for reaching out! We will get back to you soon!</mj-text>
-                  <mj-text>Your feedback: </mj-text>
-                  <mj-text>Name: ${name}</mj-text>
-                  <mj-text>Email: ${email}</mj-text>
-                  <mj-text>Feedback: ${feedback}</mj-text>
+                  <mj-text>New contact form submission:</mj-text>
+                  <mj-text>Name: ${escapeHtml(name)}</mj-text>
+                  <mj-text>Email: ${escapeHtml(email)}</mj-text>
+                  <mj-text>Feedback: ${escapeHtml(feedback)}</mj-text>
                   <mj-divider border-color="#F45E43"></mj-divider>
                 </mj-column>
               </mj-section>
@@ -190,11 +191,14 @@ const resetPassword = async (req, res) => {
   }
 
   try {
-    const jwtPayload = jwt.verify(req.body.token, process.env.JWT_SECRET)
+    const { sub: userId, ver: tokenVersion } = verifyPasswordResetToken(
+      req.body.token
+    )
 
     const { rowCount } = await executeQuery(
-      'UPDATE users SET encrypted_password = $1 WHERE email = $2 RETURNING id',
-      [bcrypt.hashSync(req.body.password, 10), jwtPayload.email]
+      `UPDATE users SET encrypted_password = ?, token_version = token_version + 1
+       WHERE id = ? AND token_version = ? RETURNING id`,
+      [await bcrypt.hash(req.body.password, 10), userId, tokenVersion]
     )
 
     if (!rowCount) {
@@ -210,6 +214,9 @@ const resetPassword = async (req, res) => {
         .status(422)
         .json({ message: 'Your reset password link has expired.' })
     }
+    if (error.name === 'JsonWebTokenError') {
+      return res.status(422).json({ message: 'Invalid reset password link.' })
+    }
     return res.status(500).json({ error })
   }
 }
@@ -224,7 +231,7 @@ const getProfile = async (req, res) => {
       rows: [user]
     } = await executeQuery(
       `SELECT id, first_name, last_name, email, avatar FROM users
-       WHERE id = $1`,
+       WHERE id = ?`,
       [req.user.id]
     )
 
