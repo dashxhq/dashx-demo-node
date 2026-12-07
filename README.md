@@ -40,6 +40,8 @@ yarn start
 
 `yarn db:setup` creates the database at `DATABASE_PATH` (default `demo.db`) and upserts seed users, posts and bookmarks. It prints the seeded sign-in emails and password. It never deletes data, so it is safe to run again: missing tables and seed rows are created, seed users get their seed names and password back, seed posts their seed image, and seed bookmarks their seed state. Everything else is left as it is.
 
+`HOST` is optional. Leave it empty to listen on the unspecified address (`::`, which also accepts IPv4). Set it to `0.0.0.0` when the app runs in WSL 2 with NAT networking and an Android emulator on Windows connects through `10.0.2.2`: WSL forwards a server bound to `::` only to Windows `[::1]`, while the emulator connects to `127.0.0.1`.
+
 Login, registration, forgot-password and contact requests are rate-limited per client IP. `TRUST_PROXY` controls how the app determines that IP:
 
 - Leave it empty for local development, or when clients connect to the app directly.

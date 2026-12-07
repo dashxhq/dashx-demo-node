@@ -29,7 +29,7 @@ require('./src/middlewares/passport.middleware')(passport)
 
 app.use('/', userRoutes, postRoutes, productRoutes, notificationRoutes)
 
-app.listen(process.env.PORT, (error) => {
+app.listen(process.env.PORT, process.env.HOST, (error) => {
   if (error) throw error
   console.log(`Server listening on port ${process.env.PORT}`)
 })
